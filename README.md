@@ -1,37 +1,37 @@
-# Omarchy FabScreen — Snapmaker 2.0 A350 Custom Faceplate
+# OmaSnap — Omarchy Operating Shell for Snapmaker 2.0 A350
 
-Custom Omarchy-themed touchscreen shell & persistent API daemon for Kewk's Snapmaker 2.0 A350 (Qualcomm MSM8909, Android 7.1, `armeabi-v7a`, `/dev/ttyHSL1`).
+Custom Omarchy-themed touchscreen shell, persistent zero-timeout direct `/dev/ttyHSL1` SSTP printer engine, and companion Omarchy desktop bar plugin for the **Snapmaker 2.0 A350** (Qualcomm MSM8909, Android 7.1.2, `720×1280`).
 
-## Zero-Brick Rules
-1. **Never touch `/boot`, `/recovery`, or `/system`.**
-2. **Never uninstall or overwrite stock `com.snapmaker.fabscreen`.**
-3. **Install everything side-by-side** in `/data` with KISS Launcher as a switcher so stock FabScreen is always one tap away.
+## Screenshots
 
-## Phase 1 — USB Bootstrap (`usb-bootstrap/`)
-Copy the contents of `usb-bootstrap/` onto any FAT32 USB flash drive:
-- `1-KISS-launcher.apk` (`minSdk 21`) — lightweight launcher to switch between Stock FabScreen, Termux, and Omarchy FabScreen
-- `2-Termux-armv7.apk` (`minSdk 24`, `armeabi-v7a`) — local terminal to invoke `/system/xbin/su`
-- `3-droidVNC-NG.apk` (`minSdk 24`, `armeabi-v7a`) — optional Wi-Fi screen mirror/remote control
-- `enable-wifi-adb.sh` — reference one-liner to turn on Wi-Fi ADB
+| Desktop Bar Widget (`kewk.omasnap`) | Desktop Faceplate Popup |
+|---|---|
+| ![Bar Widget](screenshots/bar-widget.png) | ![Desktop Popup](screenshots/desktop-popup.png) |
 
-### On the A350 Touchscreen:
-1. Plug a **USB keyboard** (or USB hub + keyboard + flash drive) into the Snapmaker's **USB-A port**.
-2. Press **`Win + N`** (Super + N) to pull down the hidden Android notification shade.
-3. Tap the **Gear icon** → **About** → tap **Build Number** 7 times → **Developer Options** → enable **Unknown Sources**.
-4. Open the USB drive from the notification shade and install `1-KISS-launcher.apk`, `2-Termux-armv7.apk`, and `3-droidVNC-NG.apk`.
-5. Open **Termux** and run:
-   ```sh
-   /system/xbin/su -c "setprop service.adb.tcp.port 5555; stop adbd; start adbd"
-   ```
-6. Back on your Omarchy desktop:
-   ```bash
-   adb connect 192.168.1.109:5555
-   adb shell id
-   ```
+| Physical Faceplate Dashboard | Physical Faceplate Menu |
+|---|---|
+| ![Faceplate Dashboard](screenshots/faceplate-dashboard.jpg) | ![Faceplate Menu](screenshots/faceplate-menu.jpg) |
 
-## Phase 2 — Omarchy FabScreen
-Once `adb connect 192.168.1.109:5555` works, we have wireless deploy + logcat + full access to build:
-- **Omarchy FabScreen APK** (`com.omarchy.fabscreen`) using the official SSTP `/dev/ttyHSL1` protocol from `upstream-fabscreen/libraries/fabscreen-legacy/`
-- **Live Omarchy `colors.toml` theme sync** from your desktop
-- **Persistent HTTP/WebSocket API** (fixing stock's 5-second Wi-Fi timeout & `409 Conflict` bugs)
-- **Live 11×11 bed mesh heatmap, temp graphs, G-code terminal, and macros**
+## Companion Omarchy Desktop Bar Plugin
+The Omarchy Shell bar widget (`kewk.omasnap`) lives in its own plugin repository so it installs directly with `omarchy plugin add`:
+- **Repo:** **[KewkLW/omasnap-plugin](https://github.com/KewkLW/omasnap-plugin)**
+```bash
+omarchy plugin add https://github.com/KewkLW/omasnap-plugin.git --enable
+omarchy bar put kewk.omasnap --section right
+```
+
+## Features (v0.6.3)
+- **Zero-Brick Side-by-Side Install:** Never touches `/boot`, `/recovery`, or `/system`; Stock `FabScreen` stays 1 tap away.
+- **Direct `/dev/ttyHSL1` SSTP Engine:** Live 1 Hz Nozzle/Bed temps & XYZ coordinates, Preheat/Cool/Home, Jog, and Native Print Runner with Marlin `ok` handshaking (zero 5-second Wi-Fi session timeouts).
+- **Live Stream Z-Offset:** Deterministic `zOffset` applied directly to absolute `G0/G1 Z` moves as they stream (adjustable live in `CTRL` or via `POST :8081/zoffset?v=-0.15`).
+- **Auto-Showing Live 3D G-code Hologram + Live Goal Bar:** Automatically renders completed layers, active glowing layer, upcoming ghosted silhouette, and live nozzle cursor on the main `PRINT` tab during prints.
+- **Faithful Omarchy Design:** Bundled `JetBrainsMono Nerd Font`, all **24 Omarchy themes** selectable on-device + live desktop `colors.toml` sync, and full-height `46×44` real **`ttfx`** splash (`slice --takeover`) & screensaver (`beams --takeover`).
+- **1-Command Wi-Fi OTA:** `./bin/omasnap-deploy` builds and pushes straight to `http://192.168.1.109:8081/install`; `./bin/omasnap-deploy theme` syncs your active desktop theme.
+
+## Repository Layout
+- `omasnap/` — Active Android faceplate OS (`com.omarchy.omasnap`)
+- `bootstrap/` — Zero-keyboard Wi-Fi `.bin` bootstrapper (`com.omarchy.bootstrap`)
+- `baremetal/` — Cross-compiled static `armv7l` Rust OS (`omasnapd` + `omasnap-ui` on `/dev/graphics/fb0`)
+- `branding/` & `bin/record-ttfx` — Half-block `▄█▀` art & `ttfx` truecolor ANSI frame recorder
+- `docs/piezo-mount-3d.html` — Interactive Three.js 3D viewer for the DIY under-bed Piezo Z-probe mount
+- `DESIGN.md` — Visual & UX design spec derived from `omarchy-phone`
