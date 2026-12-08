@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""
+Record real `ttfx` terminal animations into compact gzipped OSFX frame files
+for 60fps native playback on OmaSnap (Snapmaker 2.0 A350 faceplate).
+
+Usage:
+  record-ttfx <output.ttfx.gz> <ttfx args...>
+"""
+import gzip
+import os
+import pty
+import re
+import select
+import struct
+import subprocess
+import sys
+import termios
+import fcntl
+import time
+
+COLS = int(os.environ.get("TTFX_COLS", "46"))
+ROWS = int(os.environ.get("TTFX_ROWS", "26"))
+FPS  = int(os.environ.get("TTFX_FPS", "24"))
+MAX_FRAMES = int(os.environ.get("TTFX_MAX_FRAMES", "220"))
+
+# Standard 16 ANSI fallback palette (retro-82 flavored)
+ANSI16 = [
+    (5, 24, 46), (248, 85, 37), (2, 131, 145), (233, 123, 60),
+    (63, 143, 138), (140, 191, 184), (167, 201, 198), (246, 220, 172),
+    (42, 107, 120), (248, 85, 37), (2, 131, 145), (250, 169, 104),
+    (250, 169, 104), (140, 191, 184), (167, 201, 198), (246, 220, 172),
+]
+
+def xterm256(n):
+    if n < 16:
+        return ANSI16[n]
+    if n < 232:
+        n -= 16
+        r = (n // 36) * 51
+        g = ((n // 6) % 6) * 51
+        b = (n % 6) * 51
+        return (r, g, b)
+    v = 8 + (n - 232) * 10
+    return (v, v, v)
+
+class TermState:
+    def __init__(self, cols, rows):
+        self.cols = cols
+        self.rows = rows
+        self.grid = {}  # (x, y) -> (r, g, b, ch)
+        self.cx = 0
+        self.cy = 0
+        self.fg = (246, 220, 172)
+        self.buf = ""
+
+    def feed(self, text):
+        self.buf += text
+        s = self.buf
+        i = 0
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if ch == "\x1b":
+                if i + 1 >= n:
+                    break
+                nxt = s[i + 1]
+                if nxt == "[":
+                    # CSI sequence
+                    j = i + 2
+                    while j < n and not (0x40 <= ord(s[j]) <= 0x7E):
+                        j += 1
+                    if j >= n:
+                        break
+                    params = s[i + 2:j]
+                    cmd = s[j]
+                    self._csi(params, cmd)
+                    i = j + 1
+                    continue
+                elif nxt == "]":
+                    # OSC sequence
+                    end = s.find("\x07", i + 2)
+                    st = s.find("\x1b\\", i + 2)
+                    if end == -1 and st == -1:
+                        break
+                    i = (end + 1) if (end != -1 and (st == -1 or end < st)) else (st + 2)
+                    continue
+                else:
+                    i += 2
+                    continue
+            elif ch == "\r":
+                self.cx = 0
+            elif ch == "\n":
+                self.cy = min(self.rows - 1, self.cy + 1)
+            elif ch == "\b":
+                self.cx = max(0, self.cx - 1)
+            elif ord(ch) >= 32:
+                if 0 <= self.cx < self.cols and 0 <= self.cy < self.rows:
+                    if ch == " ":
+                        self.grid.pop((self.cx, self.cy), None)
+                    else:
+                        self.grid[(self.cx, self.cy)] = (self.fg[0], self.fg[1], self.fg[2], ch)
+                self.cx += 1
+            i += 1
+        self.buf = s[i:]
+
+    def _csi(self, params, cmd):
+        clean = params.lstrip("?><=")
+        nums = [int(x) if x.isdigit() else 0 for x in clean.split(";")] if clean else []
+        if cmd in ("H", "f"):
+            r = (nums[0] if len(nums) > 0 and nums[0] > 0 else 1) - 1
+            c = (nums[1] if len(nums) > 1 and nums[1] > 0 else 1) - 1
+            self.cy = max(0, min(self.rows - 1, r))
+            self.cx = max(0, min(self.cols - 1, c))
+        elif cmd == "A":
+            self.cy = max(0, self.cy - (nums[0] if nums and nums[0] > 0 else 1))
+        elif cmd == "B":
+            self.cy = min(self.rows - 1, self.cy + (nums[0] if nums and nums[0] > 0 else 1))
+        elif cmd == "C":
+            self.cx = min(self.cols - 1, self.cx + (nums[0] if nums and nums[0] > 0 else 1))
+        elif cmd == "D":
+            self.cx = max(0, self.cx - (nums[0] if nums and nums[0] > 0 else 1))
+        elif cmd == "G":
+            self.cx = max(0, min(self.cols - 1, (nums[0] if nums and nums[0] > 0 else 1) - 1))
+        elif cmd == "J":
+            mode = nums[0] if nums else 0
+            if mode in (2, 3):
+                self.grid.clear()
+        elif cmd == "K":
+            mode = nums[0] if nums else 0
+            if mode == 0:
+                for x in range(self.cx, self.cols):
+                    self.grid.pop((x, self.cy), None)
+            elif mode == 2:
+                for x in range(self.cols):
+                    self.grid.pop((x, self.cy), None)
+        elif cmd == "m":
+            if not nums:
+                self.fg = (246, 220, 172)
+                return
+            k = 0
+            while k < len(nums):
+                code = nums[k]
+                if code == 0:
+                    self.fg = (246, 220, 172)
+                elif code == 38 and k + 1 < len(nums):
+                    if nums[k + 1] == 2 and k + 4 < len(nums):
+                        self.fg = (nums[k + 2], nums[k + 3], nums[k + 4])
+                        k += 4
+                    elif nums[k + 1] == 5 and k + 2 < len(nums):
+                        self.fg = xterm256(nums[k + 2])
+                        k += 2
+                elif 30 <= code <= 37:
+                    self.fg = ANSI16[code - 30]
+                elif 90 <= code <= 97:
+                    self.fg = ANSI16[code - 90 + 8]
+                k += 1
+
+    def snapshot(self):
+        return list(self.grid.items())
+
+def main():
+    if len(sys.argv) < 3:
+        print("Usage: record-ttfx <out.ttfx.gz> <ttfx args...>", file=sys.stderr)
+        sys.exit(2)
+
+    out_path = sys.argv[1]
+    ttfx_args = sys.argv[2:]
+
+    master, slave = pty.openpty()
+    winsize = struct.pack("HHHH", ROWS, COLS, 0, 0)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, winsize)
+
+    cmd = [
+        "ttfx",
+        "--frame-rate", str(FPS),
+        "--canvas-width", str(COLS),
+        "--canvas-height", str(ROWS),
+        "--anchor-canvas", "c",
+        "--anchor-text", "c",
+        "--no-eol",
+        "--no-restore-cursor",
+    ] + ttfx_args
+
+    env = os.environ.copy()
+    env["TERM"] = "xterm-256color"
+    env["COLORTERM"] = "truecolor"
+
+    proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+
+    term = TermState(COLS, ROWS)
+    frames = []
+    last_snap = None
+    frame_interval = 1.0 / FPS
+    next_sample = time.monotonic() + frame_interval
+
+    try:
+        while len(frames) < MAX_FRAMES:
+            now = time.monotonic()
+            timeout = max(0.002, next_sample - now)
+            rlist, _, _ = select.select([master], [], [], timeout)
+            if rlist:
+                try:
+                    data = os.read(master, 65536)
+                    if not data:
+                        break
+                    term.feed(data.decode("utf-8", errors="ignore"))
+                except OSError:
+                    break
+
+            now = time.monotonic()
+            if now >= next_sample:
+                snap = term.snapshot()
+                if snap:
+                    frames.append(snap)
+                    last_snap = snap
+                next_sample = now + frame_interval
+                if proc.poll() is not None:
+                    # drain any remaining output
+                    try:
+                        while select.select([master], [], [], 0.01)[0]:
+                            d = os.read(master, 65536)
+                            if not d: break
+                            term.feed(d.decode("utf-8", errors="ignore"))
+                    except OSError:
+                        pass
+                    snap = term.snapshot()
+                    if snap and snap != last_snap:
+                        frames.append(snap)
+                    break
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try: proc.wait(timeout=2)
+            except Exception: proc.kill()
+        os.close(master)
+
+    # Hold final frame briefly (~0.6s)
+    if frames:
+        for _ in range(int(FPS * 0.6)):
+            frames.append(frames[-1])
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with gzip.open(out_path, "wb", compresslevel=9) as f:
+        f.write(struct.pack(">4sHHHH", b"OSFX", COLS, ROWS, FPS, len(frames)))
+        for snap in frames:
+            valid = []
+            for (x, y), (r, g, b, ch) in snap:
+                cp = ord(ch)
+                if cp <= 0xFFFF:
+                    valid.append((x, y, r, g, b, cp))
+            f.write(struct.pack(">H", len(valid)))
+            for x, y, r, g, b, cp in valid:
+                f.write(struct.pack(">BBBBBH", x, y, r, g, b, cp))
+
+    sz = os.path.getsize(out_path)
+    print(f"Recorded {out_path}: {COLS}x{ROWS} @ {FPS}fps, {len(frames)} frames, {sz} bytes")
+
+if __name__ == "__main__":
+    main()

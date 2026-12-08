@@ -1,0 +1,19 @@
+# Third-party upstream clone
+upstream-fabscreen/
+
+# Downloaded third-party APKs
+usb-bootstrap/*.apk
+
+# Android build outputs and signing keystores (NEVER commit keystores)
+bootstrap/build/
+bootstrap/*.jks
+omasnap/build/
+*.jks
+*.keystore
+
+# Rust baremetal build outputs
+baremetal/target/
+
+# Logs and OS metadata
+*.log
+.DS_Store

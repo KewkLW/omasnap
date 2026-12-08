@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HOST="${OMASNAP_HOST:-192.168.1.109:8081}"
+ROOT="/home/kewk/Work/omarchy-snapmaker-screen"
+
+sync_theme() {
+  python3 - "$HOST" <<'PY'
+import json, os, re, sys, urllib.request
+
+host = sys.argv[1]
+theme_dir = os.path.expanduser("~/.local/state/omarchy/current/theme")
+colors_path = os.path.join(theme_dir, "colors.toml")
+name_path = os.path.expanduser("~/.local/state/omarchy/current/theme.name")
+
+name = open(name_path).read().strip() if os.path.exists(name_path) else "omarchy"
+raw = open(colors_path).read()
+kv = dict(re.findall(r'^(\w+)\s*=\s*"([^"]+)"', raw, re.M))
+
+payload = {
+    "name": name,
+    "background": kv.get("background", "#05182e"),
+    "surface": kv.get("dark_background", kv.get("background", "#031222")),
+    "foreground": kv.get("foreground", "#f6dcac"),
+    "accent": kv.get("accent", "#faa968"),
+    "muted": kv.get("muted", "#2a6b78"),
+    "selection": kv.get("selection", "#134e5a"),
+    "red": kv.get("red", "#f85525"),
+    "green": kv.get("green", "#028391"),
+}
+req = urllib.request.Request(
+    f"http://{host}/theme",
+    data=json.dumps(payload).encode(),
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=5) as r:
+    print("Theme sync:", r.read().decode().strip())
+PY
+}
+
+if [[ "${1:-}" == "theme" ]]; then
+  sync_theme
+  exit 0
+fi
+
+echo "==> Building OmaSnap.apk..."
+"$ROOT/omasnap/build.sh"
+
+echo "==> Pushing OTA APK to http://$HOST/install..."
+curl -fsS -H "Expect:" -X POST --data-binary @"$ROOT/omasnap/build/OmaSnap.apk" "http://$HOST/install"
+echo "Tap INSTALL -> OPEN on the Snapmaker faceplate!"

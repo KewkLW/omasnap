@@ -1,0 +1,43 @@
+# Template Stage-4 Android init service for OmaSnap Bare-Metal OS
+# Target path on A350: /system/etc/init/omasnap.rc (dm-verity confirmed OFF)
+#
+# HARD SAFETY RULE: Do NOT install to /system until EDL (9008) full eMMC backup
+# & recovery are proven. Validate first in Stage 3 from /data/local/tmp/omasnap/.
+#
+# Watchdog design:
+# - On boot, omasnap_watchdog checks /data/omasnap/boot_fail_count.
+# - If fail count >= 2, it skips stopping Android and falls back to stock FabScreen.
+# - Otherwise it increments boot_fail_count, stops surfaceflinger & zygote, and starts
+#   omasnapd + omasnap-ui. Once omasnapd responds healthy on :8081/ping for 15s,
+#   boot_fail_count is reset to 0.
+
+on property:sys.boot_completed=1
+    start omasnap_watchdog
+
+service omasnap_watchdog /system/bin/sh /system/bin/omasnap-watchdog.sh
+    class late_start
+    user root
+    group root graphics input
+    oneshot
+    disabled
+
+service omasnapd /data/omasnap/bin/omasnapd
+    class late_start
+    user root
+    group root dialout inet
+    setenv OMASNAP_SERIAL_DEV /dev/ttyHSL1
+    setenv OMASNAP_BIND 0.0.0.0:8081
+    setenv OMASNAP_STATE_DIR /data/omasnap/state
+    disabled
+    oneshot
+
+service omasnap_ui /data/omasnap/bin/omasnap-ui
+    class late_start
+    user root
+    group root graphics input
+    setenv OMASNAP_FB_DEV /dev/graphics/fb0
+    setenv OMASNAP_DAEMON 127.0.0.1:8081
+    setenv OMASNAP_ASSETS_DIR /data/omasnap/assets
+    setenv OMASNAP_STATE_DIR /data/omasnap/state
+    disabled
+    oneshot

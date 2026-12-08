@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>OmaSnap — Snapmaker A350 Piezo Z-Probe Placement (3D)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #05182e; color: #f6dcac; font-family: "JetBrainsMono Nerd Font", monospace; overflow: hidden; }
+  #hud {
+    position: fixed; top: 14px; left: 14px; z-index: 10; width: 340px;
+    background: rgba(3, 18, 34, 0.90); border: 1px solid #faa968; border-radius: 6px; padding: 14px;
+  }
+  h1 { font-size: 14px; color: #faa968; margin-bottom: 8px; letter-spacing: 0.5px; }
+  p { font-size: 11px; color: #a7c9c6; line-height: 1.5; margin-bottom: 10px; }
+  .row { display: flex; gap: 6px; margin-bottom: 8px; }
+  button {
+    flex: 1; background: rgba(246, 220, 172, 0.06); color: #f6dcac; border: 1px solid rgba(250, 169, 104, 0.4);
+    border-radius: 5px; padding: 7px 8px; font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  button.active { background: #134e5a; border-color: #faa968; color: #faa968; }
+  .legend { border-top: 1px solid #2a6b78; padding-top: 8px; margin-top: 6px; font-size: 11px; }
+  .item { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  #tip { position: fixed; bottom: 12px; left: 14px; font-size: 11px; color: #2a6b78; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>⊞ OMASNAP // A350 PIEZO MOUNT</h1>
+  <p id="desc">Drag to orbit · Scroll to zoom. Toggle <b>Explode</b> to see underneath the heated bed where the brass piezo disc mounts to the rigid aluminum carrier spider.</p>
+  <div class="row">
+    <button id="btnSingle" class="active">1-DISC (EASY)</button>
+    <button id="btnQuad">4-CORNER (PRO)</button>
+  </div>
+  <div class="row">
+    <button id="btnExplode">EXPLODE LAYERS</button>
+    <button id="btnUnder">UNDERSIDE VIEW</button>
+  </div>
+  <div class="legend">
+    <div class="item"><span class="dot" style="background:#d4af37"></span>Brass Piezo Disc (27mm, taped flat w/ Kapton)</div>
+    <div class="item"><span class="dot" style="background:#3f8f8a"></span>Aluminum Bed Carrier Spider (rigid &amp; cool &lt;55°C)</div>
+    <div class="item"><span class="dot" style="background:#f85525"></span>Heated Bed PCB (75–80°C) + Magnetic PEI Sheet</div>
+    <div class="item"><span class="dot" style="background:#028391"></span>ESP32 GPIO (INPUT_PULLDOWN) + GND (2 wires!)</div>
+  </div>
+</div>
+<div id="tip">A350 320×350mm Bed Stack · Click EXPLODE or UNDERSIDE VIEW to inspect exact piezo placement</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05182e);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 2000);
+camera.position.set(280, 210, 320);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 25, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+const dir1 = new THREE.DirectionalLight(0xfff0d8, 1.1);
+dir1.position.set(200, 350, 250);
+scene.add(dir1);
+const dir2 = new THREE.DirectionalLight(0x8cbfb8, 0.7);
+dir2.position.set(-220, -180, -200);
+scene.add(dir2);
+
+// Floor grid
+const grid = new THREE.GridHelper(600, 24, 0x2a6b78, 0x0a2540);
+grid.position.y = -45;
+scene.add(grid);
+
+// Scale: 1 unit = 1 mm. A350 bed = 320 (X) x 350 (Z)
+const layers = {};
+
+// 1. Dual Y Linear Modules (bottom)
+const yRails = new THREE.Group();
+const railMat = new THREE.MeshStandardMaterial({ color: 0x3b4252, metalness: 0.6, roughness: 0.35 });
+for (const x of [-85, 85]) {
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(32, 32, 390), railMat);
+  rail.position.set(x, -26, 0);
+  yRails.add(rail);
+  const slider = new THREE.Mesh(new THREE.BoxGeometry(44, 10, 80), new THREE.MeshStandardMaterial({ color: 0x4c566a, metalness: 0.7, roughness: 0.3 }));
+  slider.position.set(x, -6, 0);
+  yRails.add(slider);
+}
+scene.add(yRails);
+layers.rails = { obj: yRails, baseY: 0, expY: -55 };
+
+// 2. Aluminum Bed Carrier "Spider" Frame (where piezos mount!)
+const spider = new THREE.Group();
+const spiderMat = new THREE.MeshStandardMaterial({ color: 0x2a6b78, metalness: 0.55, roughness: 0.35 });
+// Central hub + 4 diagonal arms + 2 crossbars
+spider.add(new THREE.Mesh(new THREE.BoxGeometry(190, 6, 48), spiderMat));
+spider.add(new THREE.Mesh(new THREE.BoxGeometry(48, 6, 260), spiderMat));
+for (const [sx, sz] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(150, 5, 22), spiderMat);
+  arm.position.set(sx * 75, 0, sz * 82);
+  arm.rotation.y = (sx * sz > 0) ? -0.75 : 0.75;
+  spider.add(arm);
+  // Standoff bosses
+  const boss = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 10, 16), new THREE.MeshStandardMaterial({ color: 0x8cbfb8, metalness: 0.8, roughness: 0.2 }));
+  boss.position.set(sx * 128, 6, sz * 140);
+  spider.add(boss);
+}
+spider.position.y = 4;
+scene.add(spider);
+layers.spider = { obj: spider, baseY: 4, expY: 0 };
+
+// 3. Piezo Discs (Single Center + 4-Corner options)
+function makePiezo(x, y, z) {
+  const g = new THREE.Group();
+  const brass = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 1.2, 32),
+    new THREE.MeshStandardMaterial({ color: 0xf0c43c, metalness: 0.85, roughness: 0.2, emissive: 0x553300, emissiveIntensity: 0.4 }));
+  const ceramic = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.5, 1.5, 32),
+    new THREE.MeshStandardMaterial({ color: 0xf6dcac, roughness: 0.4 }));
+  ceramic.position.y = -0.3;
+  // Kapton tape strip holding it flat against underside of spider
+  const tape = new THREE.Mesh(new THREE.BoxGeometry(42, 0.3, 18),
+    new THREE.MeshStandardMaterial({ color: 0xfaa968, transparent: true, opacity: 0.55 }));
+  tape.position.y = -1.1;
+  // Glow ring
+  const ring = new THREE.Mesh(new THREE.RingGeometry(15, 18, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfaa968, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = -1.3;
+  g.add(brass, ceramic, tape, ring);
+  g.position.set(x, y, z);
+  g.userData.ring = ring;
+  return g;
+}
+
+const piezoSingle = new THREE.Group();
+const pCenter = makePiezo(0, -3.8, 0);
+piezoSingle.add(pCenter);
+spider.add(piezoSingle);
+
+const piezoQuad = new THREE.Group();
+for (const [sx, sz] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
+  piezoQuad.add(makePiezo(sx * 128, 11.2, sz * 140));
+}
+piezoQuad.visible = false;
+spider.add(piezoQuad);
+
+// ESP32 box clipped to side of spider + wires
+const esp = new THREE.Mesh(new THREE.BoxGeometry(24, 6, 36),
+  new THREE.MeshStandardMaterial({ color: 0x028391, roughness: 0.3, emissive: 0x013840 }));
+esp.position.set(118, -3, 0);
+spider.add(esp);
+const wire = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 110, 8),
+  new THREE.MeshBasicMaterial({ color: 0xfaa968 }));
+wire.rotation.z = Math.PI / 2;
+wire.position.set(58, -4.5, 0);
+spider.add(wire);
+
+// 4. Heated Bed PCB (320 x 350 x 4 mm)
+const heatedBed = new THREE.Mesh(
+  new THREE.BoxGeometry(320, 4, 350),
+  new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.5, metalness: 0.3 })
+);
+const heaterGlow = new THREE.Mesh(
+  new THREE.PlaneGeometry(290, 320),
+  new THREE.MeshBasicMaterial({ color: 0xf85525, transparent: true, opacity: 0.18, side: THREE.DoubleSide })
+);
+heaterGlow.rotation.x = Math.PI / 2;
+heaterGlow.position.y = -2.2;
+heatedBed.add(heaterGlow);
+heatedBed.position.y = 16;
+scene.add(heatedBed);
+layers.bed = { obj: heatedBed, baseY: 16, expY: 62 };
+
+// 5. Magnetic Build Sheet (320 x 350 x 1.5 mm)
+const sheet = new THREE.Mesh(
+  new THREE.BoxGeometry(320, 1.5, 350),
+  new THREE.MeshStandardMaterial({ color: 0x101820, roughness: 0.7, transparent: true, opacity: 0.88 })
+);
+sheet.position.y = 20;
+scene.add(sheet);
+layers.sheet = { obj: sheet, baseY: 20, expY: 108 };
+
+// 6. Toolhead & Nozzle tapping center of bed
+const head = new THREE.Group();
+const body = new THREE.Mesh(new THREE.BoxGeometry(48, 56, 48),
+  new THREE.MeshStandardMaterial({ color: 0x5c6670, metalness: 0.6, roughness: 0.35 }));
+body.position.y = 44;
+const nozzle = new THREE.Mesh(new THREE.ConeGeometry(4, 14, 16),
+  new THREE.MeshStandardMaterial({ color: 0xf0c43c, metalness: 0.9, roughness: 0.2 }));
+nozzle.rotation.x = Math.PI;
+nozzle.position.y = 9;
+head.add(body, nozzle);
+head.position.set(0, 21, 0);
+scene.add(head);
+layers.head = { obj: head, baseY: 21, expY: 130 };
+
+// UI controls
+let exploded = true;
+let mode = 'single';
+const desc = document.getElementById('desc');
+const btnSingle = document.getElementById('btnSingle');
+const btnQuad = document.getElementById('btnQuad');
+const btnExplode = document.getElementById('btnExplode');
+const btnUnder = document.getElementById('btnUnder');
+btnExplode.classList.add('active');
+
+btnSingle.onclick = () => {
+  mode = 'single';
+  piezoSingle.visible = true; piezoQuad.visible = false;
+  btnSingle.classList.add('active'); btnQuad.classList.remove('active');
+  desc.innerHTML = '<b>1-DISC EASY MOUNT:</b> Tape 1 brass piezo disc flat on the <b>underside center of the aluminum carrier spider</b> with Kapton tape. Zero bed disassembly, stays cool (&lt;55°C), 2 wires straight to ESP32.';
+};
+btnQuad.onclick = () => {
+  mode = 'quad';
+  piezoSingle.visible = false; piezoQuad.visible = true;
+  btnQuad.classList.add('active'); btnSingle.classList.remove('active');
+  desc.innerHTML = '<b>4-CORNER PRO MOUNT:</b> Tuck 4 piezo discs (wired in parallel) right on top of the <b>4 aluminum corner standoffs</b> under the heated bed for uniform tap sensitivity edge-to-edge.';
+};
+btnExplode.onclick = () => {
+  exploded = !exploded;
+  btnExplode.classList.toggle('active', exploded);
+};
+btnUnder.onclick = () => {
+  camera.position.set(220, -140, 240);
+  controls.target.set(0, 0, 0);
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  for (const k in layers) {
+    const l = layers[k];
+    const target = exploded ? l.expY : l.baseY;
+    l.obj.position.y += (target - l.obj.position.y) * 0.08;
+  }
+  // Gentle tap pulse on nozzle & piezo glow ring
+  const tap = Math.max(0, Math.sin(t * 3.0));
+  const scale = 1.0 + tap * 0.28;
+  pCenter.userData.ring.scale.set(scale, scale, 1);
+  piezoQuad.children.forEach(p => p.userData.ring.scale.set(scale, scale, 1));
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
