@@ -1,5 +1,12 @@
 # OmaSnap — Omarchy Operating Shell for Snapmaker 2.0 A350
 
+> [!TIP]
+> **Safe, Zero-Brick-Risk Daily Driver**
+>
+> This is the **safe option** with **no risk of bricking your touchscreen** while we work on the experimental full bare-metal Rust OS over in **[KewkLW/omasnap-os](https://github.com/KewkLW/omasnap-os)** (currently untested and waiting on a spare touchscreen).
+>
+> OmaSnap installs as a normal side-by-side app (`com.omarchy.omasnap`), **never touches `/boot`, `/recovery`, or `/system`**, leaves Stock `FabScreen` 1 tap away, and can be uninstalled cleanly at any time.
+
 Custom Omarchy-themed touchscreen shell, persistent zero-timeout direct `/dev/ttyHSL1` SSTP printer engine, and companion Omarchy desktop bar plugin for the **Snapmaker 2.0 A350** (Qualcomm MSM8909, Android 7.1.2, `720×1280`).
 
 ## Screenshots
@@ -31,7 +38,7 @@ omarchy bar put kewk.omasnap --section right
 ## Repository Layout
 - `omasnap/` — Active Android faceplate OS (`com.omarchy.omasnap`)
 - `bootstrap/` — Zero-keyboard Wi-Fi `.bin` bootstrapper (`com.omarchy.bootstrap`)
-- `baremetal/` — Cross-compiled static `armv7l` Rust OS (`omasnapd` + `omasnap-ui` on `/dev/graphics/fb0`)
+- `baremetal/` — Pointer to the standalone experimental bare-metal Rust OS repo: **[KewkLW/omasnap-os](https://github.com/KewkLW/omasnap-os)** *(untested, awaiting spare touchscreen)*
 - `branding/` & `bin/record-ttfx` — Half-block `▄█▀` art & `ttfx` truecolor ANSI frame recorder
 - `docs/piezo-mount-3d.html` — Interactive Three.js 3D viewer for the DIY under-bed Piezo Z-probe mount
 - `DESIGN.md` — Visual & UX design spec derived from `omarchy-phone`
