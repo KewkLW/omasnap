@@ -3,6 +3,7 @@ package com.omarchy.omasnap;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Local native G-code print streamer over /dev/ttyHSL1 with Marlin `ok` handshaking,
@@ -20,7 +21,8 @@ public class PrintRunner {
     private final Listener listener;
 
     private volatile State state = State.IDLE;
-    private volatile boolean stopRequested = false;
+    private volatile AtomicBoolean activeCancel = new AtomicBoolean(true);
+    private volatile long activeGen = 0;
     private volatile String fileName = "";
     private volatile int currentLine = 0;
     private volatile int totalLines = 0;
@@ -48,14 +50,27 @@ public class PrintRunner {
 
     public synchronized boolean start(File file) {
         if (state != State.IDLE || file == null || !file.exists()) return false;
-        stopRequested = false;
+        // Guarantee any prior worker thread has fully exited before starting a new job
+        if (worker != null && worker.isAlive()) {
+            activeCancel.set(true);
+            worker.interrupt();
+            sstp.cancelWaiters();
+            try { worker.join(2500); } catch (InterruptedException ignored) {}
+            if (worker.isAlive()) {
+                listener.onLog("REFUSED START: previous PrintRunner worker still alive");
+                return false;
+            }
+        }
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final long gen = ++activeGen;
+        activeCancel = cancelled;
         fileName = file.getName();
         currentLine = 0;
         totalLines = 0;
         startMs = System.currentTimeMillis();
         state = State.PRINTING;
 
-        worker = new Thread(() -> runJob(file), "PrintRunner");
+        worker = new Thread(() -> runJob(file, cancelled, gen), "PrintRunner-" + gen);
         worker.start();
         return true;
     }
@@ -87,30 +102,35 @@ public class PrintRunner {
     }
 
     public synchronized void stop() {
-        if (state == State.IDLE) return;
-        stopRequested = true;
+        if (state == State.IDLE && (worker == null || !worker.isAlive())) return;
+        activeCancel.set(true);
+        Thread prev = worker;
+        if (prev != null) prev.interrupt();
+        sstp.cancelWaiters();
+        if (prev != null && prev.isAlive()) {
+            try { prev.join(2500); } catch (InterruptedException ignored) {}
+        }
         state = State.IDLE;
         listener.onLog("PRINT STOPPED — cooling & parking");
-        new Thread(() -> {
-            sstp.sendGcode("M104 S0");
-            sstp.sendGcode("M140 S0");
-            sstp.sendGcode("M106 S0");
-            sstp.sendGcode("G91");
-            sstp.sendGcode("G0 Z15.0 F600");
-            sstp.sendGcode("G90");
-            sstp.sendGcode("G0 X0 Y340 F3000");
-            sstp.sendGcode("M84");
-        }).start();
+        sstp.sendGcode("M104 S0");
+        sstp.sendGcode("M140 S0");
+        sstp.sendGcode("M106 S0");
+        sstp.sendGcode("G91");
+        sstp.sendGcode("G0 Z15.0 F600");
+        sstp.sendGcode("G90");
+        sstp.sendGcode("G0 X0 Y340 F3000");
+        sstp.sendGcode("M84");
         emit();
     }
 
-    private void runJob(File file) {
+    private void runJob(File file, AtomicBoolean cancelled, long gen) {
         try {
             // Count executable lines first
             int count = 0;
             try (BufferedReader br = new BufferedReader(new FileReader(file))) {
                 String l;
                 while ((l = br.readLine()) != null) {
+                    if (cancelled.get()) return;
                     if (!cleanLine(l).isEmpty()) count++;
                 }
             }
@@ -122,14 +142,14 @@ public class PrintRunner {
                 String raw;
                 int sent = 0;
                 boolean relativeMode = false;
-                while ((raw = br.readLine()) != null && !stopRequested) {
+                while ((raw = br.readLine()) != null && !cancelled.get()) {
                     String cmd = cleanLine(raw);
                     if (cmd.isEmpty()) continue;
 
-                    while (state == State.PAUSED && !stopRequested) {
-                        try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+                    while (state == State.PAUSED && !cancelled.get()) {
+                        try { Thread.sleep(200); } catch (InterruptedException ignored) { break; }
                     }
-                    if (stopRequested) break;
+                    if (cancelled.get()) break;
 
                     if (cmd.startsWith("G91")) relativeMode = true;
                     else if (cmd.startsWith("G90")) relativeMode = false;
@@ -144,8 +164,9 @@ public class PrintRunner {
                             || txCmd.startsWith("G28") || txCmd.startsWith("M400");
                     long timeout = slow ? 600_000L : 30_000L;
 
-                    boolean ok = sstp.sendGcodeSync(txCmd, timeout);
-                    if (!ok && !stopRequested) {
+                    boolean ok = sstp.sendGcodeSync(txCmd, timeout, cancelled);
+                    if (cancelled.get()) break;
+                    if (!ok) {
                         listener.onLog("WARN: timeout/disconnect on line " + sent + ": " + txCmd);
                     }
                     sent++;
@@ -156,14 +177,18 @@ public class PrintRunner {
                 }
             }
 
-            if (!stopRequested) {
+            if (!cancelled.get()) {
                 listener.onLog("PRINT COMPLETE: " + file.getName());
             }
         } catch (Exception e) {
-            listener.onLog("PRINT ERROR: " + e.getMessage());
+            if (!cancelled.get()) {
+                listener.onLog("PRINT ERROR: " + e.getMessage());
+            }
         } finally {
-            state = State.IDLE;
-            emit();
+            if (gen == activeGen) {
+                state = State.IDLE;
+                emit();
+            }
         }
     }
 

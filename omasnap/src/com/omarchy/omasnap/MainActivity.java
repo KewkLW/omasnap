@@ -562,7 +562,7 @@ public class MainActivity extends Activity implements DevBridgeServer.Listener, 
     private void buildSettingsTab(LinearLayout parent) {
         LinearLayout info = subtleCard();
         info.addView(mono("OMASNAP OS // SYSTEM", 11, theme.muted, true));
-        info.addView(mono("Version:  0.6.3 (Live Stream Z-Offset)", 12, theme.foreground, false), lpTop(6));
+        info.addView(mono("Version:  0.6.4 (Single-Job Safe PrintRunner)", 12, theme.foreground, false), lpTop(6));
         info.addView(mono("Theme:    " + theme.name, 12, theme.accent, false), lpTop(4));
         info.addView(mono("Serial:   /dev/ttyHSL1 @ 115200", 12, theme.foreground, false), lpTop(4));
         info.addView(mono("API:      http://192.168.1.109:8081", 12, theme.foreground, false), lpTop(4));

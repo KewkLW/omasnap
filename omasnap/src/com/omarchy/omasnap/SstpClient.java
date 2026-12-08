@@ -122,20 +122,30 @@ public class SstpClient {
         return seq;
     }
 
+    public void cancelWaiters() {
+        synchronized (okLock) {
+            okLock.notifyAll();
+        }
+    }
+
     /** Send a single G-code line and wait for Marlin's EV_GCODE_RESP ack (up to timeoutMs). */
     public boolean sendGcodeSync(String gcode, long timeoutMs) {
+        return sendGcodeSync(gcode, timeoutMs, null);
+    }
+
+    public boolean sendGcodeSync(String gcode, long timeoutMs, java.util.concurrent.atomic.AtomicBoolean cancelled) {
         int prevAck = ackCounter;
         int seq = sendGcode(gcode);
         if (seq < 0) return true;
         long deadline = System.currentTimeMillis() + timeoutMs;
         synchronized (okLock) {
-            while (ackCounter == prevAck && status.connected) {
+            while (ackCounter == prevAck && status.connected && (cancelled == null || !cancelled.get())) {
                 long rem = deadline - System.currentTimeMillis();
                 if (rem <= 0) return false;
                 try { okLock.wait(Math.min(rem, 500)); } catch (InterruptedException e) { return false; }
             }
         }
-        return status.connected;
+        return status.connected && (cancelled == null || !cancelled.get());
     }
 
     public synchronized void sendPacket(byte eventId, byte[] content) {
@@ -217,10 +227,14 @@ public class SstpClient {
             String resp = content.length >= 4
                     ? new String(content, 4, content.length - 4, StandardCharsets.UTF_8).trim()
                     : new String(content, StandardCharsets.UTF_8).trim();
-            synchronized (okLock) {
-                ackCounter++;
-                lastAckText = resp;
-                okLock.notifyAll();
+            String low = resp.toLowerCase(java.util.Locale.US);
+            boolean isAck = resp.isEmpty() || low.contains("ok");
+            if (isAck) {
+                synchronized (okLock) {
+                    ackCounter++;
+                    lastAckText = resp;
+                    okLock.notifyAll();
+                }
             }
             if (!resp.isEmpty()) {
                 listener.onGcodeResponse(resp);
