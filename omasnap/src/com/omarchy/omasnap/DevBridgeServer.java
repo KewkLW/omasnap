@@ -90,7 +90,7 @@ public class DevBridgeServer {
             }
 
             if ("GET".equals(method) && "/ping".equals(path)) {
-                send(out, 200, "application/json", "{\"ok\":true,\"app\":\"OmaSnap\",\"version\":\"0.6.4\"}\n");
+                send(out, 200, "application/json", "{\"ok\":true,\"app\":\"OmaSnap\",\"version\":\"0.6.5\"}\n");
             } else if ("POST".equals(method) && path.startsWith("/zoffset")) {
                 int qi = path.indexOf("v=");
                 if (qi > 0) {

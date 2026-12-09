@@ -438,39 +438,126 @@ public class MainActivity extends Activity implements DevBridgeServer.Listener, 
     }
 
     private void buildControlTab(LinearLayout parent) {
+        // 1. MOTION ARMS & BED JOG
+        LinearLayout jogHdr = new LinearLayout(this);
+        jogHdr.addView(mono("MOTION ARMS & BED", 11, theme.muted, true));
+        parent.addView(jogHdr, lpMatchWrap());
+
         LinearLayout steps = new LinearLayout(this);
         steps.setOrientation(LinearLayout.HORIZONTAL);
-        float[] vals = {0.1f, 1.0f, 10.0f};
+        float[] vals = {0.1f, 1.0f, 10.0f, 50.0f};
         for (int i = 0; i < vals.length; i++) {
             final float v = vals[i];
             boolean sel = Math.abs(jogStep - v) < 0.01f;
-            steps.addView(snapBtn(v + "mm", sel, false, x -> { jogStep = v; rebuildUi(); }),
-                    i < 2 ? btnThird() : btnThirdLast());
+            String lbl = (v >= 1f) ? ((int) v + "mm") : (v + "mm");
+            steps.addView(snapBtn(lbl, sel, false, x -> { jogStep = v; rebuildUi(); }),
+                    i < vals.length - 1 ? btnQuarter() : btnQuarterLast());
         }
-        parent.addView(steps, lpMatchWrap());
+        parent.addView(steps, lpTop(6));
 
         LinearLayout r1 = new LinearLayout(this);
-        r1.addView(snapBtn("Y+", false, false, v -> jog("Y", jogStep)), btnThird());
-        r1.addView(snapBtn("HOME", true, false, v -> { sstp.sendGcode("G28"); setAction("G28"); }), btnThird());
-        r1.addView(snapBtn("Z+", false, false, v -> jog("Z", jogStep)), btnThirdLast());
-        parent.addView(r1, lpTop(12));
+        r1.addView(snapBtn("BED Y+", false, false, v -> jog("Y", jogStep)), btnThird());
+        r1.addView(snapBtn("HOME G28", true, false, v -> { sstp.sendGcode("G28"); setAction("Homing G28"); }), btnThird());
+        r1.addView(snapBtn("ARM Z+", false, false, v -> jog("Z", jogStep)), btnThirdLast());
+        parent.addView(r1, lpTop(8));
 
         LinearLayout r2 = new LinearLayout(this);
-        r2.addView(snapBtn("X-", false, false, v -> jog("X", -jogStep)), btnThird());
-        r2.addView(snapBtn("X+", false, false, v -> jog("X", jogStep)), btnThird());
-        r2.addView(snapBtn("Z-", false, false, v -> jog("Z", -jogStep)), btnThirdLast());
-        parent.addView(r2, lpTop(10));
+        r2.addView(snapBtn("HEAD X-", false, false, v -> jog("X", -jogStep)), btnThird());
+        r2.addView(snapBtn("HEAD X+", false, false, v -> jog("X", jogStep)), btnThird());
+        r2.addView(snapBtn("ARM Z-", false, false, v -> jog("Z", -jogStep)), btnThirdLast());
+        parent.addView(r2, lpTop(8));
 
         LinearLayout r3 = new LinearLayout(this);
-        r3.addView(snapBtn("Y-", false, false, v -> jog("Y", -jogStep)), btnThird());
+        r3.addView(snapBtn("BED Y-", false, false, v -> jog("Y", -jogStep)), btnThird());
         r3.addView(snapBtn("Z -0.02", true, false, v -> adjustZOffset(-0.02f)), btnThird());
         r3.addView(snapBtn("Z +0.02", true, false, v -> adjustZOffset(0.02f)), btnThirdLast());
-        parent.addView(r3, lpTop(10));
+        parent.addView(r3, lpTop(8));
+
+        // Quick positioning presets
+        LinearLayout presets = new LinearLayout(this);
+        presets.setOrientation(LinearLayout.HORIZONTAL);
+        presets.addView(snapBtn("PARK BED", false, false, v -> {
+            sstp.sendGcode("G90");
+            sstp.sendGcode("G0 X0 Y340 F3600");
+            setAction("Park bed fwd (Y340)");
+        }), btnQuarter());
+        presets.addView(snapBtn("CENTER", false, false, v -> {
+            sstp.sendGcode("G90");
+            sstp.sendGcode("G0 X160 Y175 F3600");
+            setAction("Center (160,175)");
+        }), btnQuarter());
+        presets.addView(snapBtn("LIFT Z150", false, false, v -> {
+            sstp.sendGcode("G90");
+            sstp.sendGcode("G0 Z150 F1200");
+            setAction("Lift Z -> 150mm");
+        }), btnQuarter());
+        presets.addView(snapBtn("FREE M84", false, false, v -> {
+            sstp.sendGcode("M84");
+            setAction("Steppers off (M84)");
+        }), btnQuarterLast());
+        parent.addView(presets, lpTop(8));
+
+        // 2. FILAMENT LOAD / UNLOAD / PURGE
+        LinearLayout filCard = subtleCard();
+        int curNoz = sstp.getStatus().nozzleTemp;
+        filCard.addView(mono("FILAMENT (PETG 240°C · NOW " + curNoz + "°C)", 11, theme.muted, true));
+
+        LinearLayout fRow = new LinearLayout(this);
+        fRow.setOrientation(LinearLayout.HORIZONTAL);
+        fRow.addView(snapBtn("LOAD", true, false, v -> runFilamentOp("load")), btnThird());
+        fRow.addView(snapBtn("UNLOAD", false, true, v -> runFilamentOp("unload")), btnThird());
+        fRow.addView(snapBtn("PURGE +15", false, false, v -> runFilamentOp("purge")), btnThirdLast());
+        filCard.addView(fRow, lpTop(8));
+
+        LinearLayout hRow = new LinearLayout(this);
+        hRow.setOrientation(LinearLayout.HORIZONTAL);
+        hRow.addView(snapBtn("HEAT 240°C", false, false, v -> {
+            sstp.sendGcode("M104 S240");
+            setAction("Heating nozzle -> 240°C");
+        }), btnHalfL());
+        hRow.addView(snapBtn("COOL NOZZLE", false, false, v -> {
+            sstp.sendGcode("M104 S0");
+            setAction("Nozzle heater OFF");
+        }), btnHalfR());
+        filCard.addView(hRow, lpTop(8));
+        parent.addView(filCard, lpTop(10));
 
         LinearLayout zCard = subtleCard();
         zCard.addView(mono(String.format(Locale.US, "LIVE STREAM Z-OFFSET: %+.2f mm (auto-applied to G0/G1 Z)", runner.getZOffset()),
                 11, theme.accent, true));
         parent.addView(zCard, lpTop(10));
+    }
+
+    public void runFilamentOp(final String op) {
+        if (runner.getState() != PrintRunner.State.IDLE) {
+            setAction("Busy printing — stop first");
+            return;
+        }
+        final int cur = sstp.getStatus().nozzleTemp;
+        final boolean needHeat = cur < 200;
+        setAction((needHeat ? "Heating 240°C -> " : "") + op.toUpperCase(Locale.US) + "...");
+        new Thread(() -> {
+            if (needHeat) {
+                sstp.sendGcodeSync("M104 S240", 5000);
+                sstp.sendGcodeSync("M109 S240", 300_000L);
+            }
+            sstp.sendGcodeSync("G91", 5000);
+            sstp.sendGcodeSync("M83", 5000);
+            if ("load".equals(op)) {
+                sstp.sendGcodeSync("G1 E45 F180", 30_000L);
+                sstp.sendGcodeSync("G1 E-2 F1800", 5000);
+                runOnUiThread(() -> setAction("Loaded +45mm"));
+            } else if ("unload".equals(op)) {
+                sstp.sendGcodeSync("G1 E5 F180", 10_000L);
+                sstp.sendGcodeSync("G1 E-55 F360", 30_000L);
+                runOnUiThread(() -> setAction("Unloaded -55mm"));
+            } else {
+                sstp.sendGcodeSync("G1 E15 F180", 20_000L);
+                sstp.sendGcodeSync("G1 E-1.5 F1800", 5000);
+                runOnUiThread(() -> setAction("Purged +15mm"));
+            }
+            sstp.sendGcodeSync("G90", 5000);
+        }, "FilamentOp").start();
     }
 
     private void adjustZOffset(float delta) {
@@ -562,7 +649,7 @@ public class MainActivity extends Activity implements DevBridgeServer.Listener, 
     private void buildSettingsTab(LinearLayout parent) {
         LinearLayout info = subtleCard();
         info.addView(mono("OMASNAP OS // SYSTEM", 11, theme.muted, true));
-        info.addView(mono("Version:  0.6.4 (Single-Job Safe PrintRunner)", 12, theme.foreground, false), lpTop(6));
+        info.addView(mono("Version:  0.6.5 (Motion + Filament Load/Unload)", 12, theme.foreground, false), lpTop(6));
         info.addView(mono("Theme:    " + theme.name, 12, theme.accent, false), lpTop(4));
         info.addView(mono("Serial:   /dev/ttyHSL1 @ 115200", 12, theme.foreground, false), lpTop(4));
         info.addView(mono("API:      http://192.168.1.109:8081", 12, theme.foreground, false), lpTop(4));
@@ -666,10 +753,21 @@ public class MainActivity extends Activity implements DevBridgeServer.Listener, 
     }
 
     private void jog(String axis, float delta) {
+        int feed = "Z".equals(axis) ? 900 : 3000;
         sstp.sendGcode("G91");
-        sstp.sendGcode(String.format(Locale.US, "G0 %s%.2f F1800", axis, delta));
+        sstp.sendGcode(String.format(Locale.US, "G0 %s%.2f F%d", axis, delta, feed));
         sstp.sendGcode("G90");
         setAction(String.format(Locale.US, "Jog %s%+.1fmm", axis, delta));
+    }
+
+    private LinearLayout.LayoutParams btnQuarter() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = dp(6);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams btnQuarterLast() {
+        return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
     }
 
     private void setAction(String msg) {
